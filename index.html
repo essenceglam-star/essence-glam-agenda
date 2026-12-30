@@ -330,7 +330,12 @@ function recebimento(bruto, forma, dataAt){
 const catsEntrada = () => lista(cfg().catEntrada, ["Atendimento","Venda de produto","Outro"]);
 const catsSaida = () => lista(cfg().catSaida, ["Material","Aluguel","Contas","Marketing","Outro"]);
 /* ---------- funções que a Lyslie liga e desliga em Ajustes (24/11/2026) ---------- */
-const manuais = () => cfg().msgsManuais === true;      /* botões "mandar no WhatsApp" que vocês mesmas enviam */
+/* duas profissionais na mesma agenda (30/12): cada login abre na própria agenda; quem tem manual:true manda as mensagens dela na mão */
+const meuProf = () => cfg().profissionais.find(p => p.email && p.email.toLowerCase() === String(S.user?.email||"").toLowerCase()) || null;
+const souManual = () => meuProf()?.manual === true;
+const profManual = id => cfg().profissionais.find(p => p.id === id)?.manual === true;
+const meusAvisos = () => souManual() ? [] : (S.avisos||[]);   /* avisos da secretária são só de quem usa a automação */
+const manuais = () => cfg().msgsManuais === true || souManual();      /* botões "mandar no WhatsApp" que vocês mesmas enviam */
 const domAtivo = () => cfg().domicilioAtivo === true;  /* atendimento domiciliar */
 const resAtiva = () => cfg().reservaAtiva !== false;
 const anamAtiva = () => cfg().anamneseAtiva === true;  /* ficha de anamnese na ficha da cliente */   /* reserva do studio (fechamento do dia) */
@@ -468,7 +473,7 @@ function render(){
   $("#brand").innerHTML = (pre ? '<span class="pre">'+esc(pre[1].toUpperCase())+'</span>' : '') + '<span class="nm">'+esc(nm.toUpperCase())+'</span>' + "<small>" + esc(cfg().profissionais.map(p=>p.area||p.nome).filter(Boolean).join(" · ") || "Sobrancelha · Maquiagem · Cílios") + "</small>";
   $("#todayLbl").textContent = fmtDia(today());
   $("#vsite").href = (S.sec && S.sec.linkSite) || CLIENTE.site || "#"; /* catálogo da cliente (link em Ajustes → Secretária) */
-  const pend = (manuais() ? S.acomp.filter(a => !a.feito && a.data <= today() && acompValido(a)).length : 0) + (S.avisos||[]).length;
+  const pend = (manuais() ? S.acomp.filter(a => !a.feito && a.data <= today() && acompValido(a) && agDaProf({profId:a.profId}, souManual() ? meuProf().id : "todas")).length : 0) + meusAvisos().length;
   const dot = $("#dueDot"); dot.hidden = !pend; dot.textContent = pend;
   const v = $("#view");
   if (!S.db && S.dbChecked){ v.innerHTML = '<div class="empty"><b>Não deu pra carregar</b>Confira a internet e recarregue a página.</div>'; return; }
@@ -819,7 +824,7 @@ function formConcluir(a){
     '<div class="two"><label class="f">'+(jaPago>0?"Valor recebido hoje (R$)":"Valor recebido (R$)")+'<input id="cValor" inputmode="decimal" value="'+(resta!=null?String(jaPago>0?resta:a.valor).replace(".",","):"")+'" required></label>'+
     '<label class="f">Forma de pagamento<select id="cForma">'+formas().map(f=>'<option>'+esc(f)+'</option>').join("")+'</select></label></div>'+
     '<p class="note" id="cLiq"></p>'+
-    '<label class="row"><input type="checkbox" id="cCuid" checked style="width:auto"> Mandar os cuidados agora</label>'+
+    '<label class="row"><input type="checkbox" id="cCuid" checked style="width:auto"> '+(profManual(a.profId) ? 'Lembrar de mandar os cuidados' : 'Mandar os cuidados agora')+'</label>'+
     (a.divisao?.length ? '<p class="note">Combo: o valor recebido é dividido no caixa assim: '+a.divisao.map(d=>esc(profById(d.profId)?.nome||"")+' '+brl(d.valor)).join(" + ")+' (proporcional, se o valor mudar).</p>' : '')+
     (!manuais() ? '' : rets.length ? '<label class="row"><input type="checkbox" id="cRet" checked style="width:auto"> Criar lembretes de retorno: '+rets.map(r=>esc(r.nome)+' em '+esc(r.dias)+' dias ('+fmtCurto(addDays(a.data, r.dias))+')').join("; ")+'</label>' : '<p class="note">'+(svcsDoAg(a).length>1?"Esses serviços não têm":"Este serviço não tem")+' prazo de manutenção. Dá pra definir em Ajustes.</p>')+
     '<div class="foot"><button type="button" id="cX">Voltar</button><button class="btn-primary">Concluir</button></div></form>', m => {
@@ -852,7 +857,7 @@ function textoAviso(a){ const n = String(a.nome||"Cliente").split(" ")[0]; const
   if (a.tipo === "conflito") return "⚠️ "+n+" tentou agendar "+sv+" "+q+", mas o horário já estava ocupado";
   if (a.tipo === "respondeu") return "💬 "+n+" respondeu o lembrete de "+sv+" ("+q+")"+(a.resposta ? ": “"+a.resposta+"”" : "")+", mas não disse sim nem não";
   return "🔔 "+n; }
-function painelAvisos(){ const ls = S.avisos || []; if (!ls.length) return "";
+function painelAvisos(){ const ls = meusAvisos(); if (!ls.length) return "";
   return '<div class="avbox"><div class="row"><b class="grow">Avisos</b>'+(ls.length>1?'<button class="btn-sm btn-ghost" data-avtodos>Limpar todos</button>':'')+'</div>'+
     ls.slice(0,8).map(a => '<div class="avit"><div class="grow">'+esc(textoAviso(a))+(a.tipo==="conflito"?'<small>Chame ela pra escolher outro horário.</small>':'')+(a.tipo==="respondeu"?'<small>Confira a conversa. Se ela responder sim ou não, a secretária confirma ou libera sozinha.</small>':'')+'</div>'+
       (a.agId && a.tipo !== "cancelou" ? '<button class="btn-sm" data-avver="'+esc(a.id)+'">Ver</button>' : '')+(a.tipo === "respondeu" && a.telefone ? waBtn(a.telefone, "", "Conversa", "btn-sm") : '')+(a.tipo === "conflito" && a.telefone ? waBtn(a.telefone, "Oii "+String(a.nome||"").split(" ")[0]+", o horário que você escolheu acabou de ser reservado. Qual outro dia e horário ficam bons pra você? 💗", "Chamar", "btn-sm") : '')+'<button class="btn-sm btn-ghost" data-avok="'+esc(a.id)+'" aria-label="Apagar aviso">Ok</button></div>').join("")+'</div>'; }
@@ -864,6 +869,7 @@ function bindAvisos(v){
 /* ---------- depois de concluir: agendar o próximo agora ou a secretária chama a cliente em 15 dias (pedido da Lyslie, 24/11/2026) ---------- */
 const DIAS_CHAMADA = 15;
 function proximoPasso(a){
+  if (profManual(a.profId)) return proporProxima(a);
   const c = cliById(a.clienteId) || {}; const nome = primeiroNome(c) || "a cliente";
   const svcs = svcsDoAg(a).map(x => x.id).filter(Boolean);
   const nomes = svcsDoAg(a).map(x => x.nome || svcById(x.id)?.nome || "");
@@ -886,14 +892,14 @@ const janDe = () => Number(cfg().proxDe) || 20;
 const janAte = () => Number(cfg().proxAte) || 30;
 /* maquiagem, penteado e babyliss são de evento: não têm "próxima" */
 const chamaProxima = nome => { try { return !new RegExp(cfg().semProxima || "maquiagem|penteado|babyliss", "i").test(nome); } catch(e){ return true; } };
-const temHorarioFuturo = (cid, depoisDe) => S.ags.some(x => x.clienteId === cid && x.data > (depoisDe || today()) && (x.status === "agendado" || x.status === "confirmado"));
+const temHorarioFuturo = (cid, depoisDe, pid) => S.ags.some(x => x.clienteId === cid && (!pid || agDaProf(x, pid)) && x.data > (depoisDe || today()) && (x.status === "agendado" || x.status === "confirmado"));
 function ctxProx(x){
   const c = cliById(x.clienteId) || {}; const base = x.base || x.data;
   const de = fmtCurto(addDays(base, x.de ?? janDe())), ate = fmtCurto(addDays(base, x.ate ?? janAte())); const jan = janelaTxt(x.servicoNome, de, ate);
   return {nome: primeiroNome(c), servico: nomeMsg(x.servicoNome) || "atendimento", de, ate, janela: jan, Janela: maiuscula(jan), prof: profById(x.profId)?.nome || "", estudio: cfg().estudio, data:"", hora:"", cuidados:"", precos: precosManut(x.servicoNome, base)};
 }
 async function proporProxima(a){
-  const c = cliById(a.clienteId) || {}; if (temHorarioFuturo(a.clienteId, a.data)) return;
+  const c = cliById(a.clienteId) || {}; if (temHorarioFuturo(a.clienteId, a.data, a.profId)) return;
   const doc = {tipo:"proxima", clienteId:a.clienteId, agendamentoId:a.id, profId:a.profId, servicoId:a.servicoId, servicoNome:a.servicoNome||"", base:a.data, de:janDe(), ate:janAte(), data:today(), feito:false, enviadas:0};
   await run(()=>col("acompanhamentos").doc("prox-"+a.id).set(doc));
   const msg = fill(cfg().msgs.proxima, ctxProx(doc));
@@ -1016,7 +1022,7 @@ function fichaCliente(id){
 
 /* ---------- RETORNOS ---------- */
 /* manutenção e "próxima" somem sozinhas quando a cliente já tem horário marcado depois do atendimento */
-const acompValido = a => !((a.tipo === "retorno" || a.tipo === "proxima") && temHorarioFuturo(a.clienteId, a.tipo === "proxima" ? (a.base||a.data) : today()));
+const acompValido = a => !((a.tipo === "retorno" || a.tipo === "proxima") && temHorarioFuturo(a.clienteId, a.tipo === "proxima" ? (a.base||a.data) : today(), a.profId));
 function viewRetornos(v){
   const hoje = today();
   const doProf = a => S.prof === "todas" || a.profId === S.prof;
@@ -1024,7 +1030,7 @@ function viewRetornos(v){
   const vencidos = abertos.filter(a=>a.data <= hoje), proximos = abertos.filter(a=>a.data > hoje && a.data <= addDays(hoje,14));
   // clientes sumidas: último atendimento há mais de N dias (Ajustes) e sem horário futuro
   const nSum = Number(cfg().diasSumida) || 45;
-  const sumidas = S.clientes.map(c => { const at = S.ags.filter(a=>a.clienteId===c.id && a.status==="concluido" && agDaProf(a, S.prof)).sort((a,b)=>b.data.localeCompare(a.data)); const fut = S.ags.some(a=>a.clienteId===c.id && a.data>=hoje && (a.status==="agendado"||a.status==="confirmado")); return {c, ult: at[0], fut}; }).filter(x => x.ult && !x.fut && x.ult.data < addDays(hoje,-nSum)).sort((a,b)=>a.ult.data.localeCompare(b.ult.data)).slice(0,20);
+  const sumidas = S.clientes.map(c => { const at = S.ags.filter(a=>a.clienteId===c.id && a.status==="concluido" && agDaProf(a, S.prof)).sort((a,b)=>b.data.localeCompare(a.data)); const fut = S.ags.some(a=>a.clienteId===c.id && agDaProf(a, S.prof) && a.data>=hoje && (a.status==="agendado"||a.status==="confirmado")); return {c, ult: at[0], fut}; }).filter(x => x.ult && !x.fut && x.ult.data < addDays(hoje,-nSum)).sort((a,b)=>a.ult.data.localeCompare(b.ult.data)).slice(0,20);
   const item = a => { if (a.tipo === "proxima") return itemProx(a); const c = cliById(a.clienteId) || {}; const p = profById(a.profId)||{}; const tpl = a.tipo==="cuidados" ? cfg().msgs.cuidados : cfg().msgs.retorno; const s = svcById(a.servicoId)||{};
     const msg = fill(tpl, {nome:(c.nome||"").split(" ")[0], servico:nomeMsg(a.servicoNome||s.nome), prof:p.nome||"", estudio:cfg().estudio, cuidados:s.cuidados||"", data:"", hora:"", precos: precosManut(a.servicoNome||s.nome, S.ags.find(x=>x.id===a.agendamentoId)?.data || (a.tipo==="retorno" && s.retornoDias ? addDays(a.data, -Number(s.retornoDias)) : null))});
     return '<div class="due'+(a.data<hoje?" late":"")+'"><div class="row"><b class="grow">'+esc(c.nome||"Cliente removida")+'</b><span class="tag">'+(a.data<hoje? "desde "+fmtCurto(a.data) : a.data===hoje? "hoje" : fmtCurto(a.data))+'</span></div><div class="tag">'+(a.tipo==="cuidados"?"Mandar cuidados pós-atendimento":"Chamar pra manutenção")+' · '+esc(a.servicoNome||"")+(p.nome?" · "+esc(p.nome):"")+'</div><div class="acts row">'+waBtn(c.telefone, msg, a.tipo==="cuidados"?"Mandar cuidados":"Chamar no WhatsApp")+'<button class="btn-sm" data-ok="'+esc(a.id)+'">Feito</button>'+(a.tipo==="retorno"?'<button class="btn-sm" data-marcar="'+esc(a.clienteId)+'">Marcar horário</button>':'')+'</div></div>'; };
@@ -1032,13 +1038,13 @@ function viewRetornos(v){
   const itemProx = a => { const c = cliById(a.clienteId) || {}; const p = profById(a.profId)||{}; const ctx = ctxProx(a);
     const tpl = a.enviadas ? cfg().msgs.proxima2 : cfg().msgs.proxima;
     return '<div class="due'+(a.enviadas?" late":"")+'"><div class="row"><b class="grow">'+esc(c.nome||"Cliente removida")+'</b><span class="tag">próxima entre '+esc(ctx.de)+' e '+esc(ctx.ate)+'</span></div><div class="tag">'+(a.enviadas ? 'Chamada '+(a.enviadas>1?a.enviadas+" vezes":"em "+fmtCurto(a.enviadoEm))+' e ainda sem horário marcado' : 'Ainda não foi chamada pra marcar a próxima')+' · '+esc(a.servicoNome||"")+(p.nome?" · "+esc(p.nome):"")+'</div><div class="acts row">'+waBtn(c.telefone, fill(tpl, ctx), a.enviadas ? "Chamar de novo" : "Chamar pra próxima", "btn-sm", 'data-px="'+esc(a.id)+'" data-pxn="'+(a.enviadas||0)+'"')+'<button class="btn-sm" data-marcar="'+esc(a.clienteId)+'">Marcar horário</button><button class="btn-sm btn-ghost" data-ok="'+esc(a.id)+'">Não vai voltar</button></div></div>'; };
-  const chs = (S.secRet||[]).slice().sort((a,b)=>String(a.enviarEm).localeCompare(String(b.enviarEm)));
+  const chs = (souManual() ? [] : (S.secRet||[])).slice().sort((a,b)=>String(a.enviarEm).localeCompare(String(b.enviarEm)));
   if (chs.length) html += '<h2 class="sec">A secretária vai chamar</h2><div class="list">'+chs.map(r => { const c = cliById(r.clienteId) || {}; return '<div class="due"><div class="row"><b class="grow">'+esc(c.nome||"Cliente")+'</b><span class="tag">dia '+esc(fmtCurto(r.enviarEm))+'</span></div><div class="tag">Retorno de '+esc(nomeMsg(r.servicoNome||""))+' · atendida em '+esc(fmtCurto(r.dataAtendimento))+'</div><div class="row"><button class="btn-sm btn-ghost" data-rcan="'+esc(r.id)+'">Não chamar</button></div></div>'; }).join("")+'</div>';
   if (manuais()) {
   html += '<h2 class="sec">Para hoje</h2>' + (vencidos.length ? '<div class="list">'+vencidos.map(item).join("")+'</div>' : '<div class="empty"><b>Tudo em dia</b>Quando um atendimento é concluído, o lembrete dos cuidados e da manutenção aparece aqui.</div>');
   if (proximos.length) html += '<h2 class="sec">Próximos 14 dias</h2><div class="list">'+proximos.map(item).join("")+'</div>';
   if (sumidas.length) html += '<h2 class="sec">Sumidas há mais de '+nSum+' dias</h2><div class="list">'+sumidas.map(x => '<div class="due"><div class="row"><b class="grow">'+esc(x.c.nome)+'</b><span class="tag">último: '+fmtCurto(x.ult.data)+'</span></div><div class="tag">'+esc(x.ult.servicoNome||"")+'</div><div class="row">'+waBtn(x.c.telefone, "Oi, "+x.c.nome.split(" ")[0]+"! Saudade de você por aqui. Quer marcar um horário?", "Chamar")+'<button class="btn-sm" data-marcar="'+esc(x.c.id)+'">Marcar horário</button></div></div>').join("")+'</div>';
-  } else if (!(S.avisos||[]).length && !chs.length) html += '<div class="empty"><b>Tudo em dia</b>Aqui aparecem os avisos da secretária: quem agendou pelo site, quem desmarcou e quem ela vai chamar pra retorno.</div>';
+  } else if (!meusAvisos().length && !chs.length) html += '<div class="empty"><b>Tudo em dia</b>Aqui aparecem os avisos da secretária: quem agendou pelo site, quem desmarcou e quem ela vai chamar pra retorno.</div>';
   v.innerHTML = html;
   bindProfChips(v);
   v.querySelectorAll("[data-ok]").forEach(b => b.onclick = () => run(()=>col("acompanhamentos").doc(b.dataset.ok).update({feito:true, feitoEm: today()}), "Marcado como feito"));
@@ -1106,7 +1112,7 @@ const SEC_PADRAO = {
   retorno:'Oii {nome}, seu último {servico} foi dia {data_atendimento} e, {manter}, o ideal é que você retorne {janela}. Vou te enviar o link pra você ver quais horários tenho disponíveis pra te atender: {link} 💗',
   cuidados:'Oi, {nome}! Foi um prazer te atender. 💗 Seguem os cuidados com seu {servico}: {cuidados}. Qualquer dúvida, é só me chamar.',
   conflito:'Oii {nome}, que pena! O horário de {hora} do {quando} acabou de ser reservado por outra cliente. 😕 Escolhe outro horário aqui, por favor: {link} 💗'};
-const VERSAO_APP = "25/11 · 21h"; /* aparece em Ajustes pra saber se o celular já pegou a versão nova */
+const VERSAO_APP = "30/12 · duas profissionais"; /* aparece em Ajustes pra saber se o celular já pegou a versão nova */
 function secStatus(){ const u = S.sec?.ultimaRodada; if (!u) return '<span class="secst"><i style="background:var(--muted)"></i>Ainda sem notícia da secretária</span>';
   const min = Math.round((Date.now() - new Date(u).getTime())/60000); const hh = new Date(u).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
   return min <= 12 ? '<span class="secst" style="color:var(--ok)"><i style="background:var(--ok)"></i>Funcionando · conferiu a agenda às '+hh+'</span>' : '<span class="secst" style="color:var(--bad)"><i style="background:var(--bad)"></i>Parada desde '+esc(fmtCurto(new Date(u).toISOString().slice(0,10)))+' às '+hh+' · avise o Claude</span>'; }
@@ -1147,7 +1153,7 @@ function secoesFuncoes(c){
     '<button class="btn-primary" id="aSalvaPx" style="justify-self:start">Salvar retorno</button></div>';
   h += '<h2 class="sec">Funções</h2>';
   h += secaoChave("anamneseAtiva", anamAtiva(), "Anamnese da cliente", "Ficha de saúde e cuidados na ficha de cada cliente, com data de nascimento (usada no aniversário).", '<p class="note" style="margin:0">Abra a ficha de uma cliente e toque em “Preencher”.</p>');
-  h += secaoChave("msgsManuais", manuais(), "Mensagens que eu mando pelo WhatsApp", "Botões de confirmar, cuidados, manutenção e sumidas, que você mesma envia.",
+  h += secaoChave("msgsManuais", cfg().msgsManuais === true, "Mensagens que eu mando pelo WhatsApp", "Botões de confirmar, cuidados, manutenção e sumidas, que você mesma envia.",
     '<p class="note">Use <span class="ph">{nome}</span> <span class="ph">{servico}</span> <span class="ph">{data}</span> <span class="ph">{hora}</span> <span class="ph">{prof}</span> <span class="ph">{estudio}</span> <span class="ph">{cuidados}</span> <span class="ph">{quando}</span>. Na “próxima”, também <span class="ph">{de}</span> <span class="ph">{ate}</span> <span class="ph">{janela}</span> e <span class="ph">{precos}</span>.</p>'+
     MSGS.map(([k,l])=>'<label class="f">'+l+'<textarea id="msg_'+k+'">'+esc(c.msgs?.[k]||DEFAULT_CFG.msgs[k])+'</textarea></label>').join("")+
     '<button class="btn-primary" id="aSalvaMsg" style="justify-self:start">Salvar mensagens</button>');
@@ -1170,7 +1176,7 @@ function bindFuncoes(v){
 }
 function viewAjustes(v){
   const c = cfg();
-  let html = '<p class="note" style="text-align:right;margin:0">Versão da agenda: '+VERSAO_APP+'</p>' + blocoSecretaria() +
+  let html = '<p class="note" style="text-align:right;margin:0">Versão da agenda: '+VERSAO_APP+'</p>' + (souManual() ? '' : blocoSecretaria()) +
     '<h2 class="sec">Estúdio</h2><div class="card form"><label class="f">Nome do estúdio<input id="aNome" value="'+esc(c.estudio)+'"></label><button class="btn-primary" id="aSalvaNome" style="justify-self:start">Salvar nome</button></div>';
   html += '<h2 class="sec">Profissionais</h2><div class="card">'+(c.profissionais.length? c.profissionais.map(p=>'<div class="line"><span class="sw" style="background:'+esc(p.cor)+'"></span><div class="grow">'+esc(p.nome)+'<small>'+esc(p.area||"")+'</small></div><button class="btn-sm" data-pe="'+esc(p.id)+'">Editar</button></div>').join("") : '<p class="note">Cadastre quem atende no estúdio.</p>')+'<button style="margin-top:10px" id="aNovaP">+ Profissional</button></div>';
   html += '<h2 class="sec">Serviços e preços</h2><div class="card">'+(c.servicos.length? c.servicos.map(s=>'<div class="svc"><div style="min-width:0"><b>'+esc(s.nome)+'</b><div class="tag">'+(s.divisao?.length ? 'Combo · '+s.divisao.map(d=>esc(profById(d.profId)?.nome||"")+' '+brl(d.valor)).join(" + ") : esc(profById(s.profId)?.nome||"Qualquer profissional"))+(s.duracao?" · "+esc(s.duracao)+" min":"")+(s.retornoDias?" · manutenção em "+esc(s.retornoDias)+" dias":"")+'</div></div><div style="text-align:right"><span class="money">'+(s.preco!=null? brl(s.preco) : '<span style="color:var(--warn)">sem preço</span>')+'</span><br><button class="btn-sm btn-ghost" data-se="'+esc(s.id)+'">Editar</button></div></div>').join("") : '<p class="note">Cadastre os serviços com preço, duração e prazo de manutenção.</p>')+'<button style="margin-top:10px" id="aNovoS">+ Serviço</button></div>';
@@ -1306,10 +1312,10 @@ render();
   window.__sair = () => auth.signOut();
   auth.onAuthStateChanged(user => {
     unsub.forEach(f => f()); unsub = [];
-    if (!user){ S.db = null; S.user = null; S.dbChecked = false; telaLogin(true); return; }
+    if (!user){ S.db = null; S.user = null; S.profIni = false; S.prof = "todas"; S.dbChecked = false; telaLogin(true); return; }
     S.user = user; S.db = db; S.dbChecked = true; telaLogin(false, ""); renderBanner();
     const fail = e => { console.error(e); if (e && e.code === "permission-denied"){ toast("Este e-mail não tem acesso à agenda do estúdio."); auth.signOut(); } else toast("A conexão com o banco caiu. Recarregue a página."); };
-    unsub.push(db.doc("config/geral").onSnapshot(s => { S.cfg = s.exists ? {...DEFAULT_CFG, ...s.data(), msgs:{...DEFAULT_CFG.msgs, ...(s.data().msgs||{})}} : null; render(); }, fail));
+    unsub.push(db.doc("config/geral").onSnapshot(s => { S.cfg = s.exists ? {...DEFAULT_CFG, ...s.data(), msgs:{...DEFAULT_CFG.msgs, ...(s.data().msgs||{})}} : null; if (!S.profIni && S.cfg){ S.profIni = true; if (meuProf()) S.prof = meuProf().id; } render(); }, fail));
     unsub.push(db.collection("clientes").onSnapshot(q => { S.clientes = q.docs.map(d => ({id:d.id, ...d.data()})); render(); }, fail));
     unsub.push(db.collection("agendamentos").orderBy("data","desc").limit(1000).onSnapshot(q => { S.ags = q.docs.map(d => ({id:d.id, ...d.data()})); render(); }, fail));
     unsub.push(db.collection("caixa").orderBy("data","desc").limit(1000).onSnapshot(q => { S.caixa = q.docs.map(d => ({id:d.id, ...d.data(), valor: Number(d.data().valor)||0})); S.pronto.caixa = true; render(); }, fail));
@@ -1317,7 +1323,7 @@ render();
     /* secretária: avisos (agendou pelo site, desmarcou, horário ocupado), ajustes e chamadas de retorno */
     let avIni = true;
     unsub.push(db.collection("avisos").orderBy("criadoEm","desc").limit(30).onSnapshot(q => { const ls = q.docs.map(d => ({id:d.id, ...d.data()}));
-      if (!avIni){ const novos = ls.filter(a => !S.avisos.some(b => b.id === a.id)); if (novos.length) toast(textoAviso(novos[0])); } avIni = false; S.avisos = ls; render(); }, fail));
+      if (!avIni){ const novos = ls.filter(a => !S.avisos.some(b => b.id === a.id)); if (novos.length && !souManual()) toast(textoAviso(novos[0])); } avIni = false; S.avisos = ls; render(); }, fail));
     unsub.push(db.doc("config/secretaria").onSnapshot(x => { S.sec = x.exists ? x.data() : {}; if (S.tab !== "ajustes") render(); }, fail));
     unsub.push(db.collection("secretaria_retornos").where("status","==","agendado").onSnapshot(q => { S.secRet = q.docs.map(d => ({id:d.id, ...d.data()})); render(); }, fail));
     unsub.push(db.collection("reservas").orderBy("data","desc").limit(1000).onSnapshot(q => { S.reservas = q.docs.map(d => ({id:d.id, ...d.data()})); S.pronto.reservas = true; render(); }, fail));
