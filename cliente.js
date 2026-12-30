@@ -1,6 +1,6 @@
 /* Identidade desta agenda. O index.html é o mesmo em todas as clientes da RedVisual; só este arquivo muda. */
 window.CLIENTE = {
-  nome: "Lyslie Cruz", sigla: "LC", cidade: "Arcos-MG", titulo: "Lyslie Cruz · Agenda",
+  nome: "Essence Glam", sigla: "EG", cidade: "Arcos-MG", titulo: "Essence Glam · Agenda",
   site: "https://essenceglam-star.github.io/catalogo/",
   firebase: {
     apiKey: "AIzaSyCD9idHK-P7mOBQGlqwbG3_Y-0BjaB-Ft4",
