@@ -16,6 +16,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="cliente.js"></script>
+<script>if (window.CLIENTE && CLIENTE.cartao) document.write('<script src="cartao/regra.js"><\/script>');</script>
 <title>Agenda</title>
 <meta name="color-scheme" content="light only">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -812,6 +813,45 @@ function formSinal(a){
     };
   });
 }
+/* ---------- cartão fidelidade (30/12/2026): a conta fica em cartao/regra.js, a mesma do robô ---------- */
+const cartaoAtivo = () => !!(window.CLIENTE?.cartao && window.Cartao);
+const cartaoCli = (id, ags) => Cartao.cartaoDe((ags||S.ags).filter(x => x.clienteId === id), svcById);
+const CARTAO_COL = {cilios:"Cílios", sobrancelhas:"Sobrancelhas"};
+function blocoCartao(id){
+  const c = cartaoCli(id);
+  return '<div class="row" style="justify-content:space-between;align-items:center"><h2 class="sec" style="margin:14px 0 6px">Cartão fidelidade</h2><button class="btn-sm" id="fcCartao">Enviar cartão</button></div><div class="card" id="cartaoCard" style="margin-bottom:10px">'+
+    Cartao.COLS.map(k => { const x = c[k]; let b = ""; for (let i=0;i<Cartao.META;i++){ const s = x.carimbos[i]; b += '<span title="'+(s?esc(s.servico):"")+'" style="flex:1;max-width:46px;height:34px;border-radius:17px;display:grid;place-items:center;font-size:11px;'+(s?'background:var(--accent);color:#fff':'border:1px dashed var(--line);color:var(--muted)')+'">'+(s?(s.bonus?"2×":s.data.slice(8,10)+"/"+s.data.slice(5,7)):i+1)+'</span>'; }
+      return '<div style="padding:6px 0"><div class="row" style="justify-content:space-between"><b>'+CARTAO_COL[k]+'</b><small class="tag">'+(x.completo ? "Presente liberado" : x.n+" de "+Cartao.META)+(x.usados ? " · já usou "+x.usados : "")+'</small></div><div class="row" style="gap:6px;flex-wrap:nowrap;margin-top:6px">'+b+'</div>'+(x.completo?'<p class="note" style="margin:6px 0 0">🎁 '+esc(x.presente.join(" ou "))+'</p>':'')+'</div>'; }).join("")+'</div>'; }
+let cartaoLibs;
+const carregaCartao = () => cartaoLibs = cartaoLibs || (async () => {
+  const js = u => new Promise((ok, no) => { const s = document.createElement("script"); s.src = u; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  await Promise.all(["pdf-lib.min.js","fontkit.umd.min.js","cartao.js"].map(f => js("cartao/"+f)));
+  const b = async f => { const r = await fetch("cartao/"+f); if (!r.ok) throw new Error(f); return r.arrayBuffer(); };
+  const [titulo, tituloB, texto, textoB, emblema] = await Promise.all(["Cinzel-400.ttf","Cinzel-600.ttf","Figtree-400.ttf","Figtree-600.ttf","emblema.png"].map(b));
+  return {titulo, tituloB, texto, textoB, emblema};
+})().catch(e => { cartaoLibs = null; throw e; });
+/* o WhatsApp não aceita anexo por link: no celular abre o compartilhar com o PDF pronto; no computador baixa o PDF */
+function enviarCartao(id, ag, depois){
+  const c = cliById(id); if (!c) return; const ags = ag ? S.ags.map(x => x.id === ag.id ? {...x, ...ag} : x) : S.ags; const card = cartaoCli(id, ags);
+  const txt = "Oii "+primeiroNome(c)+", segue seu cartão fidelidade! "+(ag ? Cartao.frase(card, ag, svcById)+" " : "")+"💗";
+  const segue = () => { closeModal(); if (depois) depois(); };
+  modal('<h3>Cartão de '+esc(primeiroNome(c)||"cliente")+'</h3><p class="note">'+Cartao.COLS.map(k => CARTAO_COL[k]+": "+(card[k].completo ? "presente liberado" : card[k].n+" de "+Cartao.META)).join(" · ")+'</p><p class="note" id="ctInfo">Preparando o PDF…</p><div class="foot"><button id="ctX">'+(depois?"Continuar":"Fechar")+'</button><button id="ctVer" disabled>Ver</button><button class="btn-primary" id="ctEnv" disabled>Enviar cartão</button></div>', async m => {
+    m.querySelector("#ctX").onclick = segue;
+    m.parentElement.addEventListener("click", e => { if (e.target === m.parentElement){ e.stopImmediatePropagation(); segue(); } }, true);
+    const info = m.querySelector("#ctInfo");
+    try {
+      const R = await carregaCartao(); const bytes = await montaCartao(PDFLib, fontkit, R, Cartao.paraPdf(card, c.nome, ag ? ag.data : today()));
+      const nome = "cartao-fidelidade-"+(primeiroNome(c)||"cliente").normalize("NFD").replace(/[^\w-]/g,"").toLowerCase()+".pdf"; const file = new File([bytes], nome, {type:"application/pdf"}); const url = URL.createObjectURL(file);
+      const pode = !!(matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({files:[file]}));
+      info.textContent = pode ? "Toque em Enviar cartão, escolha o WhatsApp e a conversa dela." : "Neste aparelho o PDF é baixado e a conversa abre pra você anexar.";
+      const bv = m.querySelector("#ctVer"), be = m.querySelector("#ctEnv"); bv.disabled = be.disabled = false;
+      bv.onclick = () => window.open(url, "_blank");
+      be.onclick = async () => {
+        if (pode){ try { await navigator.share({files:[file], text: txt}); segue(); } catch(e){ if (e.name !== "AbortError") toast("Não abriu o compartilhar. Toque em Ver e envie por lá."); } return; }
+        const l = document.createElement("a"); l.href = url; l.download = nome; document.body.appendChild(l); l.click(); l.remove(); const w = waLink(c.telefone, txt); if (w) window.open(w, "_blank", "noopener"); };
+    } catch(e){ console.error(e); info.textContent = "Não deu pra montar o PDF agora. Confira a internet e tente de novo pela ficha da cliente."; }
+  });
+}
 function formConcluir(a){
   const s = svcById(a.servicoId) || {}; const c = cliById(a.clienteId) || {};
   /* lembretes de retorno de todos os serviços do horário */
@@ -819,11 +859,15 @@ function formConcluir(a){
     if (sv.retornos?.length) sv.retornos.forEach(r => rets.push({nome:r.nome, dias:Number(r.dias), profId:r.profId||a.profId, servicoId:sv.id}));
     else if (sv.retornoDias) rets.push({nome:sv.nome, dias:Number(sv.retornoDias), profId:sv.profId||a.profId, servicoId:sv.id}); });
   const jaPago = pagoAntes(a); const resta = a.valor!=null ? Math.max(0, Math.round((a.valor - jaPago)*100)/100) : null;
+  /* presente do cartão: só aparece se a coluna deste serviço já tem os 5 carimbos */
+  const card = cartaoAtivo() ? cartaoCli(a.clienteId, S.ags.filter(x => x.id !== a.id)) : null; const colsAg = card ? Cartao.colunasDe(a, svcById) : {};
+  const presentes = card ? Cartao.COLS.filter(k => colsAg[k] && card[k].completo) : [];
   modal('<h3>Concluir atendimento</h3><p class="note">'+esc(c.nome||"")+' · '+esc(a.servicoNome||s.nome||"")+'</p>'+
     (jaPago>0 ? '<p class="note" style="color:var(--ok)">Já recebido adiantado: <span class="money">'+brl(jaPago)+'</span>. Informe abaixo só o que ela pagou hoje.</p>' : '')+'<form class="form" id="fCon">'+
     '<div class="two"><label class="f">'+(jaPago>0?"Valor recebido hoje (R$)":"Valor recebido (R$)")+'<input id="cValor" inputmode="decimal" value="'+(resta!=null?String(jaPago>0?resta:a.valor).replace(".",","):"")+'" required></label>'+
     '<label class="f">Forma de pagamento<select id="cForma">'+formas().map(f=>'<option>'+esc(f)+'</option>').join("")+'</select></label></div>'+
     '<p class="note" id="cLiq"></p>'+
+    presentes.map(k => '<label class="row"><input type="checkbox" data-presente="'+k+'" style="width:auto"> 🎁 Usar o presente de '+CARTAO_COL[k].toLowerCase()+': '+esc(card[k].presente.join(" ou "))+' grátis</label>').join("")+
     '<label class="row"><input type="checkbox" id="cCuid" checked style="width:auto"> '+(profManual(a.profId) ? 'Lembrar de mandar os cuidados' : 'Mandar os cuidados agora')+'</label>'+
     (a.divisao?.length ? '<p class="note">Combo: o valor recebido é dividido no caixa assim: '+a.divisao.map(d=>esc(profById(d.profId)?.nome||"")+' '+brl(d.valor)).join(" + ")+' (proporcional, se o valor mudar).</p>' : '')+
     (!manuais() ? '' : rets.length ? '<label class="row"><input type="checkbox" id="cRet" checked style="width:auto"> Criar lembretes de retorno: '+rets.map(r=>esc(r.nome)+' em '+esc(r.dias)+' dias ('+fmtCurto(addDays(a.data, r.dias))+')').join("; ")+'</label>' : '<p class="note">'+(svcsDoAg(a).length>1?"Esses serviços não têm":"Este serviço não tem")+' prazo de manutenção. Dá pra definir em Ajustes.</p>')+
@@ -833,19 +877,25 @@ function formConcluir(a){
       if (v == null || !(taxaDe(f).pct > 0)) { el.textContent = ""; return; }
       const r = recebimento(v, f, a.data);
       el.innerHTML = 'Taxa de '+String(r.taxaPct).replace(".",",")+'%: '+brl(r.taxaValor)+'. Entra no caixa <b class="money">'+brl(r.valor)+'</b>'+(r.data!==a.data?' em '+esc(fmtDia(r.data)):'')+'.'; };
+    const usados = () => [...m.querySelectorAll("[data-presente]:checked")].map(x => x.dataset.presente);
+    const restoDiv = us => (a.divisao||[]).filter(d => !us.some(k => d.profId === (k === "cilios" ? Cartao.CILIOS : Cartao.SOBRANCELHAS)));
+    m.querySelectorAll("[data-presente]").forEach(x => x.onchange = () => { const us = usados(); const v = !us.length ? (resta ?? a.valor) : a.divisao?.length > 1 ? Math.max(0, restoDiv(us).reduce((t,d)=>t+(Number(d.valor)||0),0) - jaPago) : 0; m.querySelector("#cValor").value = v == null ? "" : String(v).replace(".",","); liq(); });
     m.querySelector("#cValor").oninput = liq; m.querySelector("#cForma").onchange = liq; liq();
     m.querySelector("#fCon").onsubmit = async e => {
       e.preventDefault();
       const valor = num(m.querySelector("#cValor").value); if (valor == null) { toast("Informe o valor recebido."); return; }
       const forma = m.querySelector("#cForma").value; const querCuid = m.querySelector("#cCuid").checked; const querRet = m.querySelector("#cRet")?.checked;
+      const us = usados(); const premioCartao = us.length ? Object.fromEntries(us.map(k => [k, true])) : null; const agPago = us.length && a.divisao?.length > 1 && restoDiv(us).length ? {...a, divisao: restoDiv(us)} : a;
       closeModal();
-      const ok = await run(()=>col("agendamentos").doc(a.id).update({status:"concluido", pago:{valor: Math.round((valor+jaPago)*100)/100, hoje: valor, adiantado: jaPago, forma, em: today()}})); if (!ok) return;
+      const ok = await run(()=>col("agendamentos").doc(a.id).update({status:"concluido", ...(cartaoAtivo() ? {premioCartao} : {}), pago:{valor: Math.round((valor+jaPago)*100)/100, hoje: valor, adiantado: jaPago, forma, em: today()}})); if (!ok) return;
       const desc = (c.nome||"Cliente")+" · "+(a.servicoNome||s.nome||"")+(jaPago>0?" (restante)":"");
-      await lancarEntrada(a, valor, forma, a.data, "ag-"+a.id, desc, "Atendimento");
+      await lancarEntrada(agPago, valor, forma, a.data, "ag-"+a.id, desc, "Atendimento");
       const base = {clienteId:a.clienteId, agendamentoId:a.id, profId:a.profId, servicoId:a.servicoId, servicoNome:a.servicoNome||s.nome||"", feito:false};
       if (querCuid) await run(()=>col("acompanhamentos").doc("cuid-"+a.id).set({...base, tipo:"cuidados", data: today()})); /* a secretária manda logo depois de concluir (pedido da Lyslie, 24/11) */
       if (querRet) for (let i=0;i<rets.length;i++){ const r = rets[i]; await run(()=>col("acompanhamentos").doc(rets.length>1 ? "ret-"+a.id+"-"+i : "ret-"+a.id).set({...base, profId:r.profId, servicoId:r.servicoId, servicoNome:r.nome, tipo:"retorno", data: addDays(a.data, r.dias)})); }
       toast("Atendimento concluído e lançado no caixa");
+      /* a Lyslie tem automação: o robô manda o PDF. Quem envia na mão recebe o botão aqui */
+      if (cartaoAtivo() && profManual(a.profId) && a.data >= Cartao.INICIO && (us.length || Object.keys(colsAg).length)) { enviarCartao(a.clienteId, {...a, status:"concluido", premioCartao}, () => proximoPasso(a)); return; }
       proximoPasso(a);
     };
   });
@@ -1009,11 +1059,13 @@ function fichaCliente(id){
     '<div class="kpis" style="margin-bottom:12px"><div class="kpi"><span>Atendimentos</span><b>'+ags.filter(a=>a.status==="concluido").length+'</b></div><div class="kpi"><span>Total gasto</span><b>'+brl(gasto)+'</b></div><div class="kpi"><span>Faltas</span><b>'+faltas+'</b></div></div>'+
     (c.nascimento?'<p class="note">Aniversário: '+fmtCurto(c.nascimento)+'</p>':'')+
     (anamAtiva() ? '<div class="row" style="justify-content:space-between;align-items:center"><h2 class="sec" style="margin:14px 0 6px">Anamnese</h2><button class="btn-sm" id="fcAnam">'+(c.anamnese?'Atualizar':'Preencher')+'</button></div>'+resumoAnamnese(c) : '')+
+    (cartaoAtivo() ? blocoCartao(id) : '')+
     '<h2 class="sec">Observações da cliente</h2>'+(c.obs?'<div class="card" style="white-space:pre-wrap;margin-bottom:10px">'+esc(c.obs)+'</div>':'<p class="note">Nenhuma anotação ainda. Toque em “Editar dados” pra escrever alergias, preferências e o que for importante.</p>')+
     (futuros.length ? '<h2 class="sec">Próximos horários</h2><div class="hist">'+futuros.map(linhaHist).join("")+'</div>' : '')+
     '<h2 class="sec">Histórico no estúdio</h2>'+(passados.length? '<div class="hist">'+passados.map(linhaHist).join("")+'</div>' : '<p class="note">Nenhum atendimento ainda.</p>')+
     '<div class="foot"><button id="fcEd">Editar dados</button><button id="fcX">Fechar</button><button class="btn-primary" id="fcAg">Marcar horário</button></div>', m => {
     m.querySelector("#fcX").onclick = closeModal;
+    const bc = m.querySelector("#fcCartao"); if (bc) bc.onclick = () => enviarCartao(id, null, () => fichaCliente(id));
     const ba = m.querySelector("#fcAnam"); if (ba) ba.onclick = () => { closeModal(); formAnamnese(id); };
     m.querySelector("#fcEd").onclick = () => formCliente(c);
     m.querySelector("#fcAg").onclick = () => { S.tab = "agenda"; render(); formAg(null, c.id); };
@@ -1102,7 +1154,7 @@ function formLanc(tipo, l){
 
 /* ---------- AJUSTES ---------- */
 const MSGS = [["confirmacao","Confirmar horário (24h a 12h antes)"],["lembrete","Lembrete pra quem já confirmou"],["cuidados","Cuidados pós-atendimento"],["proxima","Chamar pra próxima (logo ao concluir)"],["proxima2","Chamar pra próxima de novo (quem não respondeu)"],["retorno","Chamar pra manutenção"]];
-const SEC_TIPOS = [["confirmacao","Confirmação quando agenda"],["lembrete","Lembrete na véspera (com sim/não e resposta automática)"],["retorno","Chamada de retorno (botão ao concluir)"],["cuidados","Cuidados logo depois de concluir o atendimento"]];
+const SEC_TIPOS = [["confirmacao","Confirmação quando agenda"],["lembrete","Lembrete na véspera (com sim/não e resposta automática)"],["retorno","Chamada de retorno (botão ao concluir)"],["cuidados","Cuidados logo depois de concluir o atendimento"]].concat(window.CLIENTE?.cartao ? [["cartao","Cartão fidelidade em PDF logo depois de concluir"]] : []);
 const SEC_TEXTOS = [["confirmacao","Confirmação do agendamento"],["lembrete","Lembrete da véspera"],["sim","Resposta quando ela diz \"sim\""],["nao","Resposta quando ela diz \"não\""],["retorno","Chamada de retorno"],["cuidados","Cuidados (logo depois de concluir)"]];
 const SEC_PADRAO = {
   confirmacao:'Oii {nome}, seu horário de {servico} está marcado para {quando} às {hora}. 💗 Te espero na {endereco}. Qualquer mudança, é só me avisar por aqui.',
@@ -1112,7 +1164,7 @@ const SEC_PADRAO = {
   retorno:'Oii {nome}, seu último {servico} foi dia {data_atendimento} e, {manter}, o ideal é que você retorne {janela}. Vou te enviar o link pra você ver quais horários tenho disponíveis pra te atender: {link} 💗',
   cuidados:'Oi, {nome}! Foi um prazer te atender. 💗 Seguem os cuidados com seu {servico}: {cuidados}. Qualquer dúvida, é só me chamar.',
   conflito:'Oii {nome}, que pena! O horário de {hora} do {quando} acabou de ser reservado por outra cliente. 😕 Escolhe outro horário aqui, por favor: {link} 💗'};
-const VERSAO_APP = "30/12 · duas profissionais"; /* aparece em Ajustes pra saber se o celular já pegou a versão nova */
+const VERSAO_APP = "30/12 · cartão fidelidade"; /* aparece em Ajustes pra saber se o celular já pegou a versão nova */
 function secStatus(){ const u = S.sec?.ultimaRodada; if (!u) return '<span class="secst"><i style="background:var(--muted)"></i>Ainda sem notícia da secretária</span>';
   const min = Math.round((Date.now() - new Date(u).getTime())/60000); const hh = new Date(u).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
   return min <= 12 ? '<span class="secst" style="color:var(--ok)"><i style="background:var(--ok)"></i>Funcionando · conferiu a agenda às '+hh+'</span>' : '<span class="secst" style="color:var(--bad)"><i style="background:var(--bad)"></i>Parada desde '+esc(fmtCurto(new Date(u).toISOString().slice(0,10)))+' às '+hh+' · avise o Claude</span>'; }
@@ -1122,7 +1174,7 @@ function blocoSecretaria(){ const x = S.sec || {}; const tp = x.tipos || {}; con
     '<label class="row chk"><input type="checkbox" id="sTeste" style="width:auto"'+(teste.length?' checked':'')+'> Modo teste: só estes números recebem</label>'+
     '<label class="f">Números do teste (os 8 últimos dígitos, separados por vírgula)<input id="sTesteN" value="'+esc(teste.join(", "))+'"></label>'+
     '<p class="note" style="margin:0">Desligando o modo teste, todas as clientes passam a receber.</p>'+
-    '<div class="f"><span>O que ela manda</span>'+SEC_TIPOS.map(([k,l])=>'<label class="row chk"><input type="checkbox" data-stipo="'+k+'" style="width:auto"'+((k==="cuidados" ? tp[k]===true : tp[k]!==false)?' checked':'')+'> '+l+'</label>').join("")+'</div>'+
+    '<div class="f"><span>O que ela manda</span>'+SEC_TIPOS.map(([k,l])=>'<label class="row chk"><input type="checkbox" data-stipo="'+k+'" style="width:auto"'+((k==="cuidados"||k==="cartao" ? tp[k]===true : tp[k]!==false)?' checked':'')+'> '+l+'</label>').join("")+'</div>'+
     '<div class="two"><label class="f">Manda mensagem a partir de<input type="time" id="sDe" value="'+esc((x.janela||[])[0]||"07:00")+'"></label><label class="f">até<input type="time" id="sAte" value="'+esc((x.janela||[])[1]||"23:00")+'"></label></div>'+
     '<label class="f">Endereço (vai em {endereco})<input id="sEnd" value="'+esc(x.endereco||"")+'"></label>'+
     '<label class="f">Link do catálogo (vai em {link})<input id="sLink" value="'+esc(x.linkSite||"")+'"></label>'+
@@ -1137,7 +1189,7 @@ function bindSecretaria(v){ const q = s => v.querySelector(s); if (!q("#secCard"
     run(()=>S.db.doc("config/secretaria").set({ativo: q("#sAtivo").checked, teste, tipos, textos, janela:[q("#sDe").value||"07:00", q("#sAte").value||"23:00"], endereco: q("#sEnd").value.trim(), linkSite: q("#sLink").value.trim()}, {merge:true}), "Secretária salva"); };
   q("#sHist").onclick = async () => { const box = q("#sHistBox"); box.innerHTML = '<p class="note">Carregando…</p>';
     try { const r = await S.db.collection("secretaria_envios").orderBy("enviadoEm","desc").limit(20).get();
-      const NOME = {confirmacao:"Confirmação", lembrete:"Lembrete", retorno:"Retorno", cuidados:"Cuidados", conflito:"Horário ocupado"};
+      const NOME = {confirmacao:"Confirmação", lembrete:"Lembrete", retorno:"Retorno", cuidados:"Cuidados", cartao:"Cartão fidelidade", conflito:"Horário ocupado"};
       box.innerHTML = r.empty ? '<p class="note">Nenhuma mensagem ainda.</p>' : r.docs.map(d => { const e = d.data(); const c = cliById(e.clienteId) || {}; const resp = e.resposta && e.resposta !== "n/a" ? (e.resposta==="sim"?"respondeu sim ✅":e.resposta==="nao"?"respondeu não ↩️":e.resposta==="sem-resposta"?"não respondeu":"respondeu: "+(e.respostaTexto||"")) : "";
         return '<div class="envit"><b>'+esc(NOME[e.tipo]||e.tipo)+'</b> · '+esc(c.nome||"Cliente")+' · '+esc(new Date(e.enviadoEm).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}))+(resp?'<br><span class="tag">'+esc(resp)+'</span>':'')+'</div>'; }).join("");
     } catch(e){ box.innerHTML = '<p class="note">Não deu pra carregar agora.</p>'; } };

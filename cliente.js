@@ -11,5 +11,6 @@ window.CLIENTE = {
     appId: "1:363415024268:web:d104449d1df9a6b9f501a9"
   },
   anamnese: "brow", /* perguntas da anamnese voltadas pra Brow Lamination */
+  cartao: true, /* cartão fidelidade (30/12): regra em cartao/regra.js */
   tema: {} /* cores padrão do index.html (nude e rosé) */
 };
